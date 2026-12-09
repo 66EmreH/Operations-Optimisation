@@ -58,7 +58,6 @@ def build_model(sets, pinned=None):
         vtype=GRB.BINARY, name='y_igamma',
     )
 
-
     #Model Objective---------------------------------------------------------------
     #Taxi loss
 
