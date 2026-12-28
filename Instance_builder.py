@@ -479,7 +479,7 @@ def load_from_excel(filename="paper_case_manuel_instance_fixed.xlsx"):
 #Main-------------------------------------------------------------
 #Construct the instace
 def build_instance(case_name, seed=None):
-    if case_name in ("paper_case_manuel_fixed", "paper_case_manuel_instance_updated"):
+    if case_name in ("paper_case_manuel_fixed", "paper_case_manuel_instance_fixed", "paper_case_manuel_instance_updated"):
         cfg = get_case("paper_case_manuel")
     else:
         cfg = get_case(case_name)
@@ -489,7 +489,7 @@ def build_instance(case_name, seed=None):
 
     random.seed(seed)
 
-    if case_name == "paper_case_manuel_fixed":
+    if case_name in ("paper_case_manuel_fixed", "paper_case_manuel_instance_fixed"):
         flights, gates = load_from_excel("paper_case_manuel_instance_fixed.xlsx")
     elif case_name == "paper_case_manuel_instance_updated":
         flights, gates = load_from_excel("paper_case_manuel_instance_updated.xlsx")
@@ -542,8 +542,10 @@ def populate_sets(instances):
     max_flight_num = max(int(fid[1:]) for fid in real_flight_ids)
     virtual_0  = "F0"
     virtual_n1 = f"F{max_flight_num + 1}"
+    #Horizon runs to the last departure (not the last arrival), and is at least one day.
+    horizon_end = max(24*60, max(f.departure_time for f in F.values()) + 1)
     F[virtual_0]  = Flight(virtual_0,  "F", "passenger", -1,        "convertible", -1,        "convertible", "virtual", 3)
-    F[virtual_n1] = Flight(virtual_n1, "F", "passenger", 24*60+1,   "convertible", 24*60+1,   "convertible", "virtual", 3)
+    F[virtual_n1] = Flight(virtual_n1, "F", "passenger", horizon_end+1, "convertible", horizon_end+1, "convertible", "virtual", 3)
 
     G = {g.gate_id: g for g in instances["gates"]}
     """
@@ -568,13 +570,13 @@ def populate_sets(instances):
     Lambda = [1,2,3,4]
 
     #Set of apron time windows with u in S_w
-    S_w = set(range(0, 24*60, 30)) #every 30 minutes in a day
+    S_w = set(range(0, horizon_end, 30)) #every 30 minutes over the horizon
 
     #Set of gates belonging to gate type k
     H_k = {k: [g.gate_id for g in G.values() if (g.terminal_proximity, g.gate_size, g.entity, g.apron, g.corridor) == k] for k in K}
 
     #Set of runway time windows with s in S_r
-    S_r = set(range(0, 24*60, 15)) #every 15 minutes in a day
+    S_r = set(range(0, horizon_end, 15)) #every 15 minutes over the horizon
 
     #Set of arrival flights landing on runway gamma within time window s
     F_s_gamma_A = {(s, gamma): [f.flight_id for f in A.values() if f.arrival_runway == gamma and s <= f.arrival_time < s + 15] for s in S_r for gamma in Lambda}

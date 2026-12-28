@@ -9,7 +9,9 @@ from Constraints import Constraints
 def f_robust(delta):
     return 53.19 * math.exp(-((delta + 38.24) / 51.55) ** 2)
 
-def build_model(sets, pinned=None):
+def build_model(sets, pinned=None, weights=None, write_lp=True, verbose=True):
+    #weights = (c1, c2, c3) for taxi / robustness / remote gate. Defaults to the values in Variables.py.
+    c1, c2, c3 = weights if weights is not None else (C1, C2, C3)
     #Unpack sets
     F        = sets["F"]
     G        = sets["G"]
@@ -32,6 +34,7 @@ def build_model(sets, pinned=None):
     real_flight_ids_set = set(real_flight_ids)
 
     m = gp.Model('Gate_Assignment')
+    m.Params.OutputFlag = 1 if verbose else 0
 
     #--------------------------------------
     #Decision variables
@@ -99,7 +102,7 @@ def build_model(sets, pinned=None):
     remote_loss = gp.quicksum(l_k[gate_to_k[h]] * x_ijh[i, j, h] for (i, j, h) in valid_x if i not in (virtual_0, virtual_n1))
 
 
-    m.setObjective((C1*taxi_loss) + (C2*robust_loss) + (C3 * remote_loss), GRB.MINIMIZE)
+    m.setObjective((c1*taxi_loss) + (c2*robust_loss) + (c3 * remote_loss), GRB.MINIMIZE)
 
     Constraints(m, sets, x_ijh, y_igamma)
 
@@ -122,11 +125,13 @@ def build_model(sets, pinned=None):
 
     #Save results of the model----------------------------------------------------
     #Write the LP file for inspection
-    m.write("gate_assignment.lp")
+    if write_lp:
+        m.write("gate_assignment.lp")
 
     #Map each real flight to the gate it was assigned (its single outgoing arc).
     assignments = {}
     window_obj = 0.0
+    breakdown = None   #raw (unweighted) and weighted objective parts, excluding carried-over flights
     if m.SolCount > 0:
         for (i, j, h), var in x_ijh.items():
             if var.X > 0.5 and i in real_flight_ids_set:
@@ -137,21 +142,33 @@ def build_model(sets, pinned=None):
         #flight is counted once in the rolling-horizon total. Robust pair terms
         #need no correction: two pinned flights can never be consecutive at the
         #same gate, so every pair involves a newly decided flight.
-        pinned_cost = 0.0
+        pinned_taxi = 0.0
+        pinned_remote = 0.0
         for i, h in (pinned or {}).items():
             if i in assignments:
                 k = gate_to_k[h]
                 if i in f_i:
-                    pinned_cost += C1 * f_i[i] * T_ki[i, k].getValue()
-                pinned_cost += C3 * l_k[k]
+                    pinned_taxi += f_i[i] * T_ki[i, k].getValue()
+                pinned_remote += l_k[k]
+        pinned_cost = c1 * pinned_taxi + c3 * pinned_remote
         window_obj = m.ObjVal - pinned_cost
 
+        taxi_raw   = taxi_loss.getValue() - pinned_taxi
+        robust_raw = robust_loss.getValue()
+        remote_raw = remote_loss.getValue() - pinned_remote
+        breakdown = {
+            "taxi_raw": taxi_raw, "robust_raw": robust_raw, "remote_raw": remote_raw,
+            "taxi_weighted": c1 * taxi_raw, "robust_weighted": c2 * robust_raw, "remote_weighted": c3 * remote_raw,
+            "total": window_obj,
+            "gurobi_status": m.Status, "mip_gap": m.MIPGap if m.IsMIP else 0.0, "runtime": m.Runtime,
+        }
+
         print(f"Solved window: {len(assignments)} flights assigned. Objective = {m.ObjVal:.2f} (excl. carried-over flights: {window_obj:.2f})")
-        print(f"   taxi (C1)   = {C1 * taxi_loss.getValue():.2f}")
-        print(f"   robust (C2) = {C2 * robust_loss.getValue():.2f}")
-        print(f"   remote (C3) = {C3 * remote_loss.getValue():.2f}")
+        print(f"   taxi (C1)   = {c1 * taxi_loss.getValue():.2f}")
+        print(f"   robust (C2) = {c2 * robust_loss.getValue():.2f}")
+        print(f"   remote (C3) = {c3 * remote_loss.getValue():.2f}")
 
     else:
         print(f"No feasible solution. Status: {m.Status}")
 
-    return m, assignments, window_obj
+    return m, assignments, window_obj, breakdown
